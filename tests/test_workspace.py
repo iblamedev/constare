@@ -310,3 +310,35 @@ def test_runs_closes_lock_fd_if_flock_fails(tmp_path: Path, monkeypatch: pytest.
     assert opened == sorted(closed)
     assert runs._lock is None
     assert not runs.directory.exists()
+
+
+def test_runs_removes_invocation_dir_if_lock_open_fails(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import os
+
+    from constare import workspace
+
+    real_open = os.open
+    calls = 0
+
+    def fail_second_open(
+        path: str | bytes | os.PathLike[str],
+        flags: int,
+        mode: int = 0o777,
+        *,
+        dir_fd: int | None = None,
+    ) -> int:
+        nonlocal calls
+        if os.fspath(path).endswith(".lock"):
+            calls += 1
+            if calls == 2:
+                raise OSError("simulated lock open failure")
+        return real_open(path, flags, mode, dir_fd=dir_fd)
+
+    monkeypatch.setattr(workspace.os, "open", fail_second_open)
+
+    runs = Runs(host(tmp_path), keep=False)
+    with pytest.raises(OSError, match="simulated lock open failure"), runs:
+        pass
+
+    assert runs._lock is None
+    assert not runs.directory.exists()

@@ -100,12 +100,13 @@ class Runs:
                 if sibling.is_dir():
                     _delete_if_dead(sibling)
             self.directory = Path(tempfile.mkdtemp(prefix="run-", dir=self._parent)).resolve()
-            self._lock = os.open(self.directory / LOCK_NAME, os.O_CREAT | os.O_RDWR, 0o600)
             try:
+                self._lock = os.open(self.directory / LOCK_NAME, os.O_CREAT | os.O_RDWR, 0o600)
                 _flock(self._lock)
             except BaseException:
-                os.close(self._lock)
-                self._lock = None
+                if self._lock is not None:
+                    os.close(self._lock)
+                    self._lock = None
                 shutil.rmtree(self.directory, ignore_errors=True)
                 raise
         finally:

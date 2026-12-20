@@ -264,3 +264,49 @@ def test_furnish_handles_overlapping_readonly_includes(tmp_path: Path) -> None:
                 assert (ws.project / "inc_ov/f.txt").read_text() == "locked\n"
     finally:
         ro_file.chmod(0o644)
+
+
+def test_runs_closes_lock_fd_if_flock_fails(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import os
+
+    from constare import workspace
+
+    opened: list[int] = []
+    closed: list[int] = []
+    real_open = os.open
+    real_close = os.close
+
+    def track_open(
+        path: str | bytes | os.PathLike[str],
+        flags: int,
+        mode: int = 0o777,
+        *,
+        dir_fd: int | None = None,
+    ) -> int:
+        fd = real_open(path, flags, mode, dir_fd=dir_fd)
+        opened.append(fd)
+        return fd
+
+    def track_close(fd: int) -> None:
+        closed.append(fd)
+        real_close(fd)
+
+    calls = 0
+
+    def fail_second_flock(fd: int, *, nonblocking: bool = False) -> None:
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            raise OSError("simulated flock failure")
+
+    monkeypatch.setattr(workspace.os, "open", track_open)
+    monkeypatch.setattr(workspace.os, "close", track_close)
+    monkeypatch.setattr(workspace, "_flock", fail_second_flock)
+
+    runs = Runs(host(tmp_path), keep=False)
+    with pytest.raises(OSError, match="simulated flock failure"), runs:
+        pass
+
+    assert opened == sorted(closed)
+    assert runs._lock is None
+    assert not runs.directory.exists()

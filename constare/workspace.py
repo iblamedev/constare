@@ -93,7 +93,7 @@ class Runs:
         self._parent.mkdir(parents=True, exist_ok=True)
         # Entering is serialised across invocations, so a sweep never meets a
         # directory whose owner has created it but not yet locked it.
-        entering = os.open(self._parent / LOCK_NAME, os.O_CREAT | os.O_RDWR, 0o600)
+        entering = os.open(self._parent / LOCK_NAME, os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0), 0o600)
         try:
             _flock(entering)
             for sibling in self._parent.iterdir():
@@ -101,7 +101,11 @@ class Runs:
                     _delete_if_dead(sibling)
             self.directory = Path(tempfile.mkdtemp(prefix="run-", dir=self._parent)).resolve()
             try:
-                self._lock = os.open(self.directory / LOCK_NAME, os.O_CREAT | os.O_RDWR, 0o600)
+                self._lock = os.open(
+                    self.directory / LOCK_NAME,
+                    os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0),
+                    0o600,
+                )
                 _flock(self._lock)
             except BaseException:
                 if self._lock is not None:
@@ -134,7 +138,7 @@ class Runs:
 
 def _delete_if_dead(invocation: Path) -> None:
     try:
-        lock = os.open(invocation / LOCK_NAME, os.O_RDWR)
+        lock = os.open(invocation / LOCK_NAME, os.O_RDWR | getattr(os, "O_NOFOLLOW", 0))
     except OSError:
         return
     try:

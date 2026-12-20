@@ -342,3 +342,16 @@ def test_runs_removes_invocation_dir_if_lock_open_fails(tmp_path: Path, monkeypa
 
     assert runs._lock is None
     assert not runs.directory.exists()
+
+
+def test_runs_refuses_to_follow_a_symlinked_lock_file(tmp_path: Path) -> None:
+    machine = host(tmp_path)
+    runs_dir = tmp_path / "cache" / "constare" / "runs"
+    runs_dir.mkdir(parents=True)
+    target = tmp_path / "victim_lock"
+    (runs_dir / ".lock").symlink_to(target)
+
+    with pytest.raises(OSError), Runs(machine, keep=False):
+        pass
+
+    assert not target.exists()

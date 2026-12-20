@@ -302,3 +302,67 @@ def test_the_model_serves_batched_turns_and_tracks_gate_records_per_turn(ws: Wor
 
     assert [r.exit_code for r in model.turn_gates[0]] == [0]
     assert [r.exit_code for r in model.turn_gates[1]] == [2]
+
+
+def test_launch_process_handles_process_lookup_error_on_timeout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import subprocess
+
+    from constare import process
+    from constare.process import TimedOut, launch_process
+
+    class FakePopen:
+        pid = 12345
+
+        def __init__(self, *args: object, **kwargs: object) -> None:
+            self.calls = 0
+
+        def communicate(self, input: str | None = None, timeout: float | None = None) -> tuple[str, str]:
+            self.calls += 1
+            if self.calls == 1:
+                raise subprocess.TimeoutExpired(cmd="fake", timeout=timeout or 0.0)
+            return ("tail\n", "err\n")
+
+        def kill(self) -> None:
+            raise AssertionError("process.kill() should not be called when killpg is available")
+
+    def missing_pg(pid: int, sig: int) -> None:
+        raise ProcessLookupError("process group already exited")
+
+    monkeypatch.setattr(process.subprocess, "Popen", FakePopen)
+    monkeypatch.setattr(process.os, "killpg", missing_pg)
+
+    result = launch_process(["fake"], {}, tmp_path, timeout=0.1)
+
+    assert result == TimedOut(("tail",), "err\n")
+
+
+def test_launch_process_propagates_permission_error_on_timeout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import subprocess
+
+    from constare import process
+    from constare.process import launch_process
+
+    class FakePopen:
+        pid = 12345
+
+        def __init__(self, *args: object, **kwargs: object) -> None:
+            pass
+
+        def communicate(self, input: str | None = None, timeout: float | None = None) -> tuple[str, str]:
+            raise subprocess.TimeoutExpired(cmd="fake", timeout=timeout or 0.0)
+
+        def kill(self) -> None:
+            pass
+
+    def denied_pg(pid: int, sig: int) -> None:
+        raise PermissionError("operation not permitted")
+
+    monkeypatch.setattr(process.subprocess, "Popen", FakePopen)
+    monkeypatch.setattr(process.os, "killpg", denied_pg)
+
+    with pytest.raises(PermissionError, match="operation not permitted"):
+        launch_process(["fake"], {}, tmp_path, timeout=0.1)

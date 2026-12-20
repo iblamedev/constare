@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import os
 import signal
 import subprocess
@@ -49,10 +50,11 @@ def launch_process(
     except subprocess.TimeoutExpired:
         killpg = getattr(os, "killpg", None)
         sigkill = getattr(signal, "SIGKILL", None)
-        if killpg is None or sigkill is None:
-            process.kill()
-        else:
-            killpg(process.pid, sigkill)
+        with contextlib.suppress(ProcessLookupError):
+            if killpg is None or sigkill is None:
+                process.kill()
+            else:
+                killpg(process.pid, sigkill)
         try:
             stdout, stderr = process.communicate(timeout=kill_grace)
         except subprocess.TimeoutExpired:

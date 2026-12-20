@@ -8,7 +8,7 @@ Python 3.11 or later. From a checkout of this repository:
 
 ```
 python -m venv .venv
-.venv/bin/pip install ruff==0.17.5 mypy==2.4.1 pytest==9.2.0
+.venv/bin/pip install ruff==0.17.5 mypy==2.4.1 pytest==9.2.0 jsonschema==4.26.0
 ```
 
 These are the versions CI installs.

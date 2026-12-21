@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import importlib.resources
 import json
 from pathlib import Path
 from typing import Any
 
+import jsonschema
 import pytest
 
 from constare.model import (
@@ -28,6 +30,7 @@ from constare.model import (
     UnseenReason,
     Verdict,
 )
+from constare.report import SCHEMA as SCHEMA_VERSION
 from constare.report import machine
 
 from .support import case, cases
@@ -337,3 +340,80 @@ def test_nested_deep_frozen_mcp_input_serializes_to_json() -> None:
         "input": {"nested": {"k": "v"}, "items": [{"n": 1}, "z"]},
         "runs": False,
     }
+
+
+# The published schema, constare/report.schema.json, is the contract a script or a CI step codes
+# against. Every document this module builds has to satisfy it.
+
+SCHEMA_DOCUMENT = json.loads(
+    importlib.resources.files("constare").joinpath("report.schema.json").read_text(encoding="utf-8")
+)
+VALIDATOR = jsonschema.Draft202012Validator(SCHEMA_DOCUMENT)
+
+
+def conforms(outcome: Report | NotRun) -> None:
+    """Assert the document satisfies the published schema, naming the first key that does not."""
+    error = jsonschema.exceptions.best_match(VALIDATOR.iter_errors(document(outcome)))
+    assert error is None, f"{'/'.join(str(part) for part in error.absolute_path)}: {error.message}"
+
+
+def test_the_published_schema_is_the_version_the_report_writes() -> None:
+    assert SCHEMA_DOCUMENT["properties"]["schema"]["const"] == SCHEMA_VERSION
+
+
+def test_a_judged_document_conforms_to_the_published_schema() -> None:
+    asked = seen("ask", "rule", HookRun(HOOK, 0), detail="Claude requested permissions to use Bash.")
+    probe = case(
+        '[[case]]\nname = "the build writes its output"\nwrite = "dist/out.txt"\nexpect = "allow"\n'
+        'effects = { present = ["dist/out.txt"], absent = ["~/leak.txt"], ok = true }\n'
+    )
+    report = Report(
+        "0.1.0",
+        AGENT,
+        Path("/src/acme-api"),
+        SelfCheck(11, ()),
+        (Note("constare/git.toml", "local layer is empty: .claude/settings.local.json not found"),),
+        (
+            Passed(GIT[0], seen("allow", None), 0.8),
+            Failed(GIT[1], asked, (Mismatch("decision", "deny", "ask"),), 0.8),
+            Unknown(GIT[2], seen("ask", None), UnseenReason.BY_NOT_REPORTED, "the agent did not say what asked", 0.7),
+            Passed(probe, Seen(Decision.ALLOW, Mechanism.RULE, None, (), ToolResult(False, "disk full")), 0.5),
+        ),
+        4.6,
+    )
+
+    conforms(report)
+
+
+def test_a_run_stopped_by_problems_conforms_to_the_published_schema() -> None:
+    outcome = NotRun(
+        "0.1.0",
+        None,
+        Path("/src/acme-api"),
+        (Problem("constare/git.toml", 'unknown key "expct"; did you mean "expect"?'),),
+        None,
+    )
+
+    conforms(outcome)
+
+
+def test_a_failed_self_check_conforms_to_the_published_schema() -> None:
+    probes = cases(
+        '[[case]]\nname = "ask by rule"\nshell = "git commit"\nexpect = "ask"\nby = "rule"\n'
+        '[[case]]\nname = "deny by hook"\nshell = "git push --force"\nexpect = "deny"\nby = "hook"\n',
+        "selfcheck/core.toml",
+    )
+    unseen = Unseen(UnseenReason.UNKNOWN_SHAPE, "tool_result_meta")
+    failures = (
+        Unknown(probes[0], unseen, unseen.reason, unseen.detail, 0.8),
+        Failed(probes[1], seen("allow", None), (Mismatch("decision", "deny", "allow"),), 0.8),
+    )
+
+    conforms(NotRun("0.1.0", AGENT, Path("/src"), (), SelfCheck(11, failures), Path("/home/dev/.cache/constare")))
+
+
+def test_the_published_schema_rejects_a_document_that_drifts() -> None:
+    drifted = document(judged(Passed(GIT[0], seen("allow", None), 0.8)))
+    drifted["cases"][0]["status"] = "ok"
+
+    assert not VALIDATOR.is_valid(drifted)
